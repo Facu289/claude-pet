@@ -789,6 +789,17 @@ class Pet:
         entry.pack(fill="x", padx=6, pady=6, ipady=4)
         entry.bind("<Return>", self.send_chat)
         entry.bind("<Escape>", lambda e: self.close_chat())
+        # flotante: se arrastra desde la barra y se agranda desde la esquina
+        self.chat_pinned, self.chat_pos = False, (0, 0)
+        for w in (head, head.winfo_children()[0]):
+            w.bind("<ButtonPress-1>", self.chat_drag_start)
+            w.bind("<B1-Motion>", self.chat_drag)
+            w.config(cursor="fleur")
+        grip = tk.Label(inner, text="◢", bg=bg, fg="#6c7086", cursor="size_nw_se",
+                        font=("Segoe UI", 8))
+        grip.place(relx=1.0, rely=1.0, anchor="se")
+        grip.bind("<ButtonPress-1>", self.chat_drag_start)
+        grip.bind("<B1-Motion>", self.chat_resize)
         self.chat_geo = ""
         self.speech_t = 0
         self.start("chat")
@@ -832,14 +843,37 @@ class Pet:
             self.speech_t = 0
             self.chat_add("Claude", reply, "b")
 
+    def chat_drag_start(self, e):
+        self.chat_grab = (e.x_root, e.y_root)
+        if not self.chat_pinned:                      # al moverla deja de seguir a la mascota
+            self.chat_pinned = True
+            self.chat_pos = (self.chat_win.winfo_x(), self.chat_win.winfo_y())
+
+    def chat_drag(self, e):
+        gx, gy = self.chat_grab
+        x, y = self.chat_pos
+        self.chat_pos = (x + e.x_root - gx, y + e.y_root - gy)
+        self.chat_grab = (e.x_root, e.y_root)
+        self.place_chat()
+
+    def chat_resize(self, e):
+        gx, gy = self.chat_grab
+        pw, ph = self.chat_size
+        self.chat_size = (max(int(220 * D), pw + e.x_root - gx), max(int(140 * D), ph + e.y_root - gy))
+        self.chat_grab = (e.x_root, e.y_root)
+        self.place_chat()
+
     def place_chat(self):
         if self.chat_win is None:
             return
         pw, ph = self.chat_size
-        wx = int(max(self.wl, min(self.wr - pw, self.x - pw / 2)))
-        wy = int(self.y - 80 * S - ph)
-        if wy < self.wt:
-            wy = int(self.y + 18 * S)
+        if self.chat_pinned:
+            wx, wy = self.chat_pos
+        else:
+            wx = int(max(self.wl, min(self.wr - pw, self.x - pw / 2)))
+            wy = int(self.y - 80 * S - ph)
+            if wy < self.wt:
+                wy = int(self.y + 18 * S)
         geo = f"{pw}x{ph}+{wx}+{wy}"
         if geo != self.chat_geo:
             self.chat_geo = geo
