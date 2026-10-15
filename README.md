@@ -20,7 +20,7 @@ o doble clic en `ClaudePet.bat`.
 - Comenta lo que tenés abierto según el título de la ventana.
 - Duerme, programa en su laptop, baila, saluda, toma café, te sigue y a veces te lleva el mouse.
 - Cuenta chistes de programación de vez en cuando. Habla poco.
-- **Mini chat offline** (sin API ni internet): hacele doble clic y charlá. Contesta la hora, la fecha, chistes y cuentas (`12*7`), te hace preguntas (nombre, ánimo, lenguaje favorito, ¿mate o café?) y se acuerda de tus respuestas en `memoria.json`. Son respuestas básicas por reglas (`brain.py`); no es una IA real.
+- **Mini chat offline** (sin API ni internet): hacele doble clic, escribile en la ventanita flotante (se puede mover) y te responde con globos de texto arriba de la mascota. Contesta la hora, la fecha, chistes y cuentas (`12*7`), te hace preguntas (nombre, ánimo, lenguaje favorito, ¿mate o café?) y se acuerda de tus respuestas en `memoria.json`. Son respuestas básicas por reglas (`brain.py`); no es una IA real.
 - Te saluda según la hora (buen día / buenas tardes / buenas noches, a veces en inglés u otro idioma), al prender la PC y al volver de suspensión.
 
 ## Controles

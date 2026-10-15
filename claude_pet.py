@@ -243,7 +243,7 @@ class Pet:
         root.attributes("-transparentcolor", KEY)
         root.configure(bg=KEY)
 
-        bubble_h = int(70 * D)
+        bubble_h = int(120 * D)               # lugar para globos de varias lineas
         self.W = int(240 * D)
         self.FY = bubble_h + 100 * S                    # y de los pies dentro del canvas
         self.H = int(self.FY + 14 * S)
@@ -270,7 +270,7 @@ class Pet:
         self.dragging, self.moved, self.dbl, self.last_mx = False, False, False, 0
         self.brain = Brain(JOKES)
         self.chat_win = self.chat_log = self.chat_entry = None
-        self.chat_size, self.chat_geo = (int(280 * D), int(190 * D)), ""
+        self.chat_size, self.chat_geo = (int(270 * D), int(86 * D)), ""
         self.platforms = []
         self.allow_grab = tk.BooleanVar(value=True)
         self.allow_windows = tk.BooleanVar(value=True)
@@ -754,7 +754,7 @@ class Pet:
         self.step(1 if d["tx"] > self.x else -1, 3)
         user32.SetCursorPos(int(self.x + self.facing * 40 * S), int(self.y - 30 * S))
 
-    # ----- mini chat (cerebro offline: ver brain.py) -----
+    # ----- mini chat: ventanita para escribir; las respuestas salen en globos (brain.py) -----
     def open_chat(self):
         if self.chat_win is not None:
             try:
@@ -774,38 +774,31 @@ class Pet:
         inner.pack(fill="both", expand=True, padx=1, pady=1)
         head = tk.Frame(inner, bg=ibg)
         head.pack(fill="x")
-        tk.Label(head, text="Mini Claude", bg=ibg, fg="#a6e3a1",
-                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=6)
+        title = tk.Label(head, text="Escribile a Claude", bg=ibg, fg="#a6e3a1",
+                         font=("Segoe UI", 9, "bold"))
+        title.pack(side="left", padx=6)
         tk.Button(head, text="✕", command=self.close_chat, bd=0, bg=ibg, fg=fg,
                   activebackground="#f38ba8", activeforeground=bg,
                   font=("Segoe UI", 9)).pack(side="right")
-        log = self.chat_log = tk.Text(inner, height=1, bg=bg, fg=fg, bd=0, wrap="word",
-                                      font=("Segoe UI", 9), state="disabled", padx=6, pady=4)
-        log.pack(fill="both", expand=True)
-        log.tag_config("u", foreground="#89b4fa", font=("Segoe UI", 9, "bold"))
-        log.tag_config("b", foreground="#a6e3a1", font=("Segoe UI", 9, "bold"))
         entry = self.chat_entry = tk.Entry(inner, bg=ibg, fg=fg, bd=0, insertbackground=fg,
-                                           font=("Segoe UI", 10))
-        entry.pack(fill="x", padx=6, pady=6, ipady=4)
+                                           font=("Segoe UI", 11))
+        entry.pack(fill="x", padx=8, pady=(10, 4), ipady=5)
+        tk.Label(inner, text="Enter para enviar · Esc para cerrar", bg=bg, fg="#6c7086",
+                 font=("Segoe UI", 7)).pack()
         entry.bind("<Return>", self.send_chat)
         entry.bind("<Escape>", lambda e: self.close_chat())
-        # flotante: se arrastra desde la barra y se agranda desde la esquina
+        # flotante: se arrastra desde la barra y ya no sigue a la mascota
         self.chat_pinned, self.chat_pos = False, (0, 0)
-        for w in (head, head.winfo_children()[0]):
+        for w in (head, title):
             w.bind("<ButtonPress-1>", self.chat_drag_start)
             w.bind("<B1-Motion>", self.chat_drag)
             w.config(cursor="fleur")
-        grip = tk.Label(inner, text="◢", bg=bg, fg="#6c7086", cursor="size_nw_se",
-                        font=("Segoe UI", 8))
-        grip.place(relx=1.0, rely=1.0, anchor="se")
-        grip.bind("<ButtonPress-1>", self.chat_drag_start)
-        grip.bind("<B1-Motion>", self.chat_resize)
         self.chat_geo = ""
         self.speech_t = 0
         self.start("chat")
         self.place_chat()
         win.after(80, entry.focus_force)
-        self.chat_add("Claude", self.brain.opening(), "b")
+        self.reply_bubble(self.brain.opening())
 
     def close_chat(self):
         if self.chat_win is not None:
@@ -813,39 +806,32 @@ class Pet:
                 self.chat_win.destroy()
             except tk.TclError:
                 pass
-        self.chat_win = self.chat_log = self.chat_entry = None
+        self.chat_win = self.chat_entry = None
         self.brain.pending = None
         if self.state == "chat":
             self.say("¡Chau! 👋", 2)
             self.start("idle", 1)
 
-    def chat_add(self, who, text, tag):
-        if self.chat_log is None:
-            return
-        self.chat_log.config(state="normal")
-        self.chat_log.insert("end", f"{who}\n", tag)
-        self.chat_log.insert("end", f"{text}\n\n")
-        self.chat_log.config(state="disabled")
-        self.chat_log.see("end")
+    def reply_bubble(self, text):
+        """Cada respuesta sale como un globo sobre la mascota; dura segun el largo."""
+        self.say(text, max(5.0, min(25.0, len(text) / 9)))
 
     def send_chat(self, ev):
         text = self.chat_entry.get().strip()
         if not text:
             return
         self.chat_entry.delete(0, "end")
-        self.chat_add("Vos", text, "u")
         reply = self.brain.respond(text)
-        self.say("…", 1)
+        self.say("…", 1.5)
         self.root.after(int(random.uniform(350, 800)), self.chat_reply, reply)
 
     def chat_reply(self, reply):
         if self.chat_win is not None:
-            self.speech_t = 0
-            self.chat_add("Claude", reply, "b")
+            self.reply_bubble(reply)
 
     def chat_drag_start(self, e):
         self.chat_grab = (e.x_root, e.y_root)
-        if not self.chat_pinned:                      # al moverla deja de seguir a la mascota
+        if not self.chat_pinned:
             self.chat_pinned = True
             self.chat_pos = (self.chat_win.winfo_x(), self.chat_win.winfo_y())
 
@@ -856,24 +842,19 @@ class Pet:
         self.chat_grab = (e.x_root, e.y_root)
         self.place_chat()
 
-    def chat_resize(self, e):
-        gx, gy = self.chat_grab
-        pw, ph = self.chat_size
-        self.chat_size = (max(int(220 * D), pw + e.x_root - gx), max(int(140 * D), ph + e.y_root - gy))
-        self.chat_grab = (e.x_root, e.y_root)
-        self.place_chat()
-
     def place_chat(self):
         if self.chat_win is None:
             return
         pw, ph = self.chat_size
         if self.chat_pinned:
             wx, wy = self.chat_pos
-        else:
-            wx = int(max(self.wl, min(self.wr - pw, self.x - pw / 2)))
-            wy = int(self.y - 80 * S - ph)
-            if wy < self.wt:
-                wy = int(self.y + 18 * S)
+        else:                                          # al costado de la mascota (el globo va arriba)
+            side = 105 * D + 12 * D                    # mas alla del ancho del globo (210*D)
+            wx = int(self.x + side)
+            if wx + pw > self.wr:
+                wx = int(self.x - side - pw)
+            wx = max(self.wl, wx)
+            wy = int(min(max(self.wt, self.y - ph - 8 * D), self.wb - ph))
         geo = f"{pw}x{ph}+{wx}+{wy}"
         if geo != self.chat_geo:
             self.chat_geo = geo
