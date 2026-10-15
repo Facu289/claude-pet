@@ -20,11 +20,12 @@ o doble clic en `ClaudePet.bat`.
 - Comenta lo que tenés abierto según el título de la ventana.
 - Duerme, programa en su laptop, baila, saluda, toma café, te sigue y a veces te lleva el mouse.
 - Cuenta chistes de programación de vez en cuando. Habla poco.
+- **Mini chat offline** (sin API ni internet): hacele doble clic y charlá. Contesta la hora, la fecha, chistes y cuentas (`12*7`), te hace preguntas (nombre, ánimo, lenguaje favorito, ¿mate o café?) y se acuerda de tus respuestas en `memoria.json`. Son respuestas básicas por reglas (`brain.py`); no es una IA real.
 - Te saluda según la hora (buen día / buenas tardes / buenas noches, a veces en inglés u otro idioma), al prender la PC y al volver de suspensión.
 
 ## Controles
 
-- **Click**: lo molestás. **Arrastrar**: lo agarrás y lo tirás.
+- **Click**: lo molestás. **Doble clic**: abre el mini chat. **Arrastrar**: lo agarrás y lo tirás.
 - **Click derecho**: menú para pedirle cada actividad, incluido **Cambiar de monitor**.
 - Desde el menú podés desactivar que se lleve el mouse o mueva ventanas, y activar **Iniciar con Windows**.
 
@@ -34,7 +35,7 @@ o doble clic en `ClaudePet.bat`.
 
 ## API key de Claude
 
-Esta versión **no usa** la API de Claude, así que no necesita ninguna key.
+Esta versión **no usa** la API de Claude (el mini chat es offline, con respuestas por reglas), así que no necesita ninguna key.
 
 Si extendés el proyecto con funciones que llamen a la API de Claude (por ejemplo un chat), poné tu key en un archivo llamado **`api_key.txt`** en esta misma carpeta (solo la key, sin nada más), o definí la variable de entorno `ANTHROPIC_API_KEY`.
 

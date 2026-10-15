@@ -18,6 +18,9 @@ import tkinter as tk
 from ctypes import wintypes
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brain import Brain  # noqa: E402
+
 # ---------- Windows / DPI ----------
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -36,7 +39,7 @@ except Exception:
 PET_SIZE = 0.55                               # tamaño de la mascota (1.0 = grande)
 S = D * PET_SIZE
 
-TITLE = "ClaudePetBody"
+TITLE, CHAT_TITLE = "ClaudePetBody", "ClaudePetChat"
 HERE = Path(__file__).parent
 
 KEY = "#010101"          # color transparente
@@ -169,7 +172,7 @@ def window_platforms(mons):
             return True
         buf = ctypes.create_unicode_buffer(n + 1)
         user32.GetWindowTextW(hwnd, buf, n + 1)
-        if buf.value == TITLE:
+        if buf.value in (TITLE, CHAT_TITLE):
             return True
         cloaked = wintypes.DWORD(0)
         dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
@@ -264,7 +267,10 @@ class Pet:
         self.t, self.cool = 0, 0
         self.last_quiet, self.last_joke = 0, 0
         self.speech, self.speech_t = "", 0
-        self.dragging, self.moved, self.last_mx = False, False, 0
+        self.dragging, self.moved, self.dbl, self.last_mx = False, False, False, 0
+        self.brain = Brain(JOKES)
+        self.chat_win = self.chat_log = self.chat_entry = None
+        self.chat_size, self.chat_geo = (int(280 * D), int(190 * D)), ""
         self.platforms = []
         self.allow_grab = tk.BooleanVar(value=True)
         self.allow_windows = tk.BooleanVar(value=True)
@@ -273,6 +279,7 @@ class Pet:
         c.bind("<ButtonPress-1>", self.on_press)
         c.bind("<B1-Motion>", self.on_motion)
         c.bind("<ButtonRelease-1>", self.on_release)
+        c.bind("<Double-Button-1>", self.on_double)
         c.bind("<Button-3>", self.on_menu)
         self.build_menu()
 
@@ -301,7 +308,7 @@ class Pet:
     def run_greeting(self):
         if not self.greet_q or self.t < self.greet_q[0][0]:
             return
-        if not self.grounded or self.dragging:
+        if not self.grounded or self.dragging or self.state == "chat":
             return
         _, text, wave = self.greet_q.pop(0)
         self.last_quiet = self.t
@@ -312,6 +319,7 @@ class Pet:
     # ----- menu -----
     def build_menu(self):
         m = self.menu = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="Charlar conmigo", command=self.open_chat)
         m.add_command(label="Cambiar de monitor", command=self.next_monitor)
         m.add_command(label="Contame un chiste", command=lambda: self.begin("joke", True))
         m.add_separator()
@@ -335,7 +343,7 @@ class Pet:
 
     # ----- mouse sobre la mascota -----
     def on_press(self, e):
-        self.press, self.moved, self.last_mx = (e.x_root, e.y_root), False, e.x_root
+        self.press, self.moved, self.dbl, self.last_mx = (e.x_root, e.y_root), False, False, e.x_root
 
     def on_motion(self, e):
         if not self.moved and math.hypot(e.x_root - self.press[0], e.y_root - self.press[1]) > 5:
@@ -353,10 +361,14 @@ class Pet:
             self.dragging = False
             self.vy = -3
             self.start("fall")
-        else:
+        elif not self.dbl:
             self.say(random.choice(POKES), 2)
-            if self.grounded:
+            if self.grounded and self.state != "chat":
                 self.jump(random.choice((-2, 2)), -9)
+
+    def on_double(self, e):
+        self.dbl = True
+        self.open_chat()
 
     # ----- habla (con moderacion) -----
     def say(self, text, secs=3.0):
@@ -364,7 +376,7 @@ class Pet:
 
     def quiet(self, text, p=1.0, secs=3.0):
         """Comentario espontaneo: como maximo uno cada ~45 s y no siempre."""
-        if self.t - self.last_quiet < 1350 or random.random() > p:
+        if self.t - self.last_quiet < 1350 or random.random() > p or self.state == "chat":
             return
         self.last_quiet = self.t
         self.say(text, secs)
@@ -519,7 +531,7 @@ class Pet:
 
     def begin(self, kind, loud=False):
         """Arranca una actividad. loud=True: la pidio el usuario (puede hablar)."""
-        if self.dragging or not self.grounded:
+        if self.dragging or not self.grounded or self.state == "chat":
             return
         d = random.choice((-1, 1))
         say = (lambda txt: self.say(txt)) if loud else (lambda txt: self.quiet(txt, 0.25))
@@ -612,6 +624,9 @@ class Pet:
                     self.resume = (st, self.data, self.timer)
                 self.start("fall")
             return
+        if self.chat_win is not None and st != "chat":
+            self.start("chat")
+            st = "chat"
         self.timer -= 1
         if st in ("idle", "walk") and random.random() < 0.0004:
             self.quiet(random.choice(QUIPS), 1.0, 2.5)
@@ -620,6 +635,10 @@ class Pet:
     def do_idle(self):
         if self.timer <= 0:
             self.choose_next()
+
+    def do_chat(self):
+        if self.chat_win is None:
+            self.start("idle", 2)
 
     def do_walk(self):
         d = self.data["dir"]
@@ -735,6 +754,100 @@ class Pet:
         self.step(1 if d["tx"] > self.x else -1, 3)
         user32.SetCursorPos(int(self.x + self.facing * 40 * S), int(self.y - 30 * S))
 
+    # ----- mini chat (cerebro offline: ver brain.py) -----
+    def open_chat(self):
+        if self.chat_win is not None:
+            try:
+                self.chat_entry.focus_force()
+                return
+            except tk.TclError:
+                self.chat_win = None
+        if self.dragging or not self.grounded:
+            return
+        bg, fg, ibg = "#1e1e2e", "#e6e6f0", "#2a2a3c"
+        win = self.chat_win = tk.Toplevel(self.root)
+        win.title(CHAT_TITLE)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#cba6f7")
+        inner = tk.Frame(win, bg=bg)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        head = tk.Frame(inner, bg=ibg)
+        head.pack(fill="x")
+        tk.Label(head, text="Mini Claude", bg=ibg, fg="#a6e3a1",
+                 font=("Segoe UI", 9, "bold")).pack(side="left", padx=6)
+        tk.Button(head, text="✕", command=self.close_chat, bd=0, bg=ibg, fg=fg,
+                  activebackground="#f38ba8", activeforeground=bg,
+                  font=("Segoe UI", 9)).pack(side="right")
+        log = self.chat_log = tk.Text(inner, height=1, bg=bg, fg=fg, bd=0, wrap="word",
+                                      font=("Segoe UI", 9), state="disabled", padx=6, pady=4)
+        log.pack(fill="both", expand=True)
+        log.tag_config("u", foreground="#89b4fa", font=("Segoe UI", 9, "bold"))
+        log.tag_config("b", foreground="#a6e3a1", font=("Segoe UI", 9, "bold"))
+        entry = self.chat_entry = tk.Entry(inner, bg=ibg, fg=fg, bd=0, insertbackground=fg,
+                                           font=("Segoe UI", 10))
+        entry.pack(fill="x", padx=6, pady=6, ipady=4)
+        entry.bind("<Return>", self.send_chat)
+        entry.bind("<Escape>", lambda e: self.close_chat())
+        self.chat_geo = ""
+        self.speech_t = 0
+        self.start("chat")
+        self.place_chat()
+        win.after(80, entry.focus_force)
+        self.chat_add("Claude", self.brain.opening(), "b")
+
+    def close_chat(self):
+        if self.chat_win is not None:
+            try:
+                self.chat_win.destroy()
+            except tk.TclError:
+                pass
+        self.chat_win = self.chat_log = self.chat_entry = None
+        self.brain.pending = None
+        if self.state == "chat":
+            self.say("¡Chau! 👋", 2)
+            self.start("idle", 1)
+
+    def chat_add(self, who, text, tag):
+        if self.chat_log is None:
+            return
+        self.chat_log.config(state="normal")
+        self.chat_log.insert("end", f"{who}\n", tag)
+        self.chat_log.insert("end", f"{text}\n\n")
+        self.chat_log.config(state="disabled")
+        self.chat_log.see("end")
+
+    def send_chat(self, ev):
+        text = self.chat_entry.get().strip()
+        if not text:
+            return
+        self.chat_entry.delete(0, "end")
+        self.chat_add("Vos", text, "u")
+        reply = self.brain.respond(text)
+        self.say("…", 1)
+        self.root.after(int(random.uniform(350, 800)), self.chat_reply, reply)
+
+    def chat_reply(self, reply):
+        if self.chat_win is not None:
+            self.speech_t = 0
+            self.chat_add("Claude", reply, "b")
+
+    def place_chat(self):
+        if self.chat_win is None:
+            return
+        pw, ph = self.chat_size
+        wx = int(max(self.wl, min(self.wr - pw, self.x - pw / 2)))
+        wy = int(self.y - 80 * S - ph)
+        if wy < self.wt:
+            wy = int(self.y + 18 * S)
+        geo = f"{pw}x{ph}+{wx}+{wy}"
+        if geo != self.chat_geo:
+            self.chat_geo = geo
+            try:
+                self.chat_win.geometry(geo)
+            except tk.TclError:
+                self.chat_win = None
+
     # ----- dibujo -----
     def X(self, dx):
         return self.CX + (dx + self.ox) * self.facing * S
@@ -793,6 +906,9 @@ class Pet:
         elif st == "joke":
             if self.data.get("stage") == 1:
                 eyes, bob = "happy", abs(math.sin(t * 0.5)) * 4
+        elif st == "chat":
+            armR, extra = (28, -30), "tablet"
+            eyes = "closed" if t % 110 < 4 else "open"
         elif st in ("jump", "fall"):
             lift, armL, armR = [6, 6, 6, 6], (-50, -70), (50, -70)
         elif st == "drag":
@@ -834,6 +950,13 @@ class Pet:
                 for k in range(2):
                     sx = 28 + k * 6 + math.sin(t * 0.3 + k) * 2
                     self.line(sx, -52, sx + 1, -62 - (t // 3 + k * 3) % 4, 2, "#dddddd")
+            elif extra == "tablet":
+                self.rect(18, -56, 54, -22, "#cba6f7")
+                self.rect(20, -53, 52, -24, "#1e1e2e")
+                self.rect(20, -53, 52, -47, "#2a2a3c")
+                for i in range(3):
+                    self.rect(24, -43 + i * 6, 24 + 10 + ((t // 10 + i * 3) % 3) * 8, -40 + i * 6,
+                              "#a6e3a1" if i % 2 else "#89b4fa")
             elif extra == "cursor":
                 self.draw_cursor(armR[0], armR[1] - 6)
             elif extra == "note":
@@ -912,6 +1035,7 @@ class Pet:
         self.behave()
         self.physics()
         self.render()
+        self.place_chat()
         self.root.after(TICK_MS, self.tick)
 
 
