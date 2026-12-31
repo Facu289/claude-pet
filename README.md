@@ -33,6 +33,13 @@ o doble clic en `ClaudePet.bat`.
 
 `PET_SIZE` al principio de `claude_pet.py` cambia el tamaño de la mascota.
 
+## Fechas, memoria y funciones
+
+- Sabe qué día es: festeja Año Nuevo (cuenta regresiva a medianoche y fuegos artificiales), Navidad, fechas patrias, día del programador, del agrónomo y tu cumpleaños (`contenido.py`).
+- No repite chistes ni datos hasta agotarlos, y a veces comenta "este ya lo conté".
+- En el chat: `recordame en 10 minutos ...`, `recordame a las 18 ...`, `pomodoro`, `anota ...`, `mis notas`, `mi cumple es el 12 de marzo`, `me gusta ...`, `cuanto falta para navidad`, `abri calculadora`, `busca ...`, `contame un dato`, moneda, dado, `festeja`, `baila`, `musica`.
+- Todo lo que recuerda queda en `memoria.json`, solo en tu PC.
+
 ## API key de Claude
 
 Esta versión **no usa** la API de Claude (el mini chat es offline, con respuestas por reglas), así que no necesita ninguna key.

@@ -8,6 +8,7 @@
 - Click: lo molestas. Arrastrar: lo agarras y lo tiras. Click derecho: menu.
 """
 import ctypes
+import datetime
 import math
 import os
 import random
@@ -20,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brain import Brain  # noqa: E402
+from contenido import FACTS, JOKES, QUIPS, today_event  # noqa: E402
 
 # ---------- Windows / DPI ----------
 try:
@@ -39,7 +41,7 @@ except Exception:
 PET_SIZE = 0.55                               # tamaño de la mascota (1.0 = grande)
 S = D * PET_SIZE
 
-TITLE, CHAT_TITLE = "ClaudePetBody", "ClaudePetChat"
+TITLE, CHAT_TITLE, FX_TITLE = "ClaudePetBody", "ClaudePetChat", "ClaudePetFuegos"
 HERE = Path(__file__).parent
 
 KEY = "#010101"          # color transparente
@@ -60,24 +62,7 @@ PHRASES = {
     "surf": ["¡surfeando!", "¡agarrate ventana!"],
     "sit": ["qué vista", "a descansar un rato"],
 }
-QUIPS = ["hmm...", "¿seguimos?", "me aburro", "*mira alrededor*", "estiro las patitas"]
 POKES = ["¡ey!", "¡cosquillas!", "auch", "¡no me toques!", "jaja"]
-JOKES = [
-    ("¿Por qué los programadores confunden Halloween con Navidad?", "Porque OCT 31 == DEC 25."),
-    ("¿Cuántos programadores hacen falta para cambiar una bombita?", "Ninguno, es un problema de hardware."),
-    ("Un SQL entra a un bar, ve dos mesas y pregunta...", "¿Puedo unirme?"),
-    ("¿Qué le dice un bit a otro bit?", "Nos vemos en el bus."),
-    ("Hay 10 tipos de personas.", "Las que entienden binario y las que no."),
-    ("¿Por qué los desarrolladores odian la naturaleza?", "Demasiados bugs."),
-    ("Le dicen al programador: 'comprá pan, y si hay huevos traé 6'.", "Volvió con 6 panes: había huevos."),
-    ("Me dijeron que Git es fácil.", "Después del push --force me quedé sin amigos."),
-    ("¿Qué le dice un String a otro String?", "Concatenemos."),
-    ("¿Cuál es el colmo de un programador argentino?", "Que se le cuelgue el mate."),
-    ("Mi código no tiene bugs.", "Solo tiene features inesperadas."),
-    ("¿Cómo se llama un programador sin café?", "Un compilador sin errores: no existe."),
-    ("¿Por qué el programador se quedó sin trabajo?", "No tenía clase."),
-    ("Dos bytes se encuentran. Uno dice: 'te noto raro'.", "'Es que tengo un bit de más'."),
-]
 GREET = {
     "morning": ["¡Buen día! ☀️", "Buen día, ¿ya tomaste unos mates? 🧉", "Good morning! ☕",
                 "¡Buenos días! Hoy se programa", "Bonjour! ☀️", "Rise and shine! 🌅"],
@@ -172,7 +157,7 @@ def window_platforms(mons):
             return True
         buf = ctypes.create_unicode_buffer(n + 1)
         user32.GetWindowTextW(hwnd, buf, n + 1)
-        if buf.value in (TITLE, CHAT_TITLE):
+        if buf.value in (TITLE, CHAT_TITLE, FX_TITLE):
             return True
         cloaked = wintypes.DWORD(0)
         dwm.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), 4)
@@ -284,9 +269,103 @@ class Pet:
         self.build_menu()
 
         self.greet_q, self.last_wall = [], time.time()
+        self.today, self.counted = datetime.date.today(), 0
+        self.fx = None                              # ventana de fuegos artificiales
         self.refresh_platforms()
+        away = self.brain.visit()
         self.greeting(boot="--startup" in sys.argv)
+        if away > 1:
+            self.queue_line(f"Hacía {away} días que no nos veíamos 🥺")
+        self.day_event()
         self.tick()
+
+    # ----- calendario, recordatorios y festejos -----
+    def queue_line(self, text, party=False):
+        after = self.greet_q[-1][0] if self.greet_q else self.t
+        self.greet_q.append((after + 140, text, "party" if party else False))
+
+    def event(self):
+        return today_event(self.brain.mem.get("birthday"), self.brain.mem.get("name"), self.today)
+
+    def day_event(self):
+        ev = self.event()
+        if not ev:
+            return
+        text, party = ev
+        first = self.brain.mem.get("celebrated") != self.today.isoformat()   # fuegos 1 vez por dia
+        self.brain.mem["celebrated"] = self.today.isoformat()
+        self.brain.save()
+        self.queue_line(text, party and first)
+
+    def check_calendar(self):
+        now = datetime.datetime.now()
+        if now.date() != self.today:                              # cambio de dia
+            new_year = now.year != self.today.year
+            self.today = now.date()
+            self.brain.visit()
+            self.day_event()
+            if new_year:
+                self.greet_q.clear()
+                self.celebrate(40)
+                self.say(f"¡¡FELIZ {now.year}!! 🎆🥂🎉", 15)
+        elif (now.month, now.day, now.hour, now.minute) == (12, 31, 23, 59) and now.second >= 49:
+            left = 60 - now.second
+            if left != self.counted and left <= 10:
+                self.counted = left
+                self.say(f"¡{left}!", 1.2)
+        for text in self.brain.due_reminders():
+            user32.MessageBeep(0x40)
+            self.say("⏰ " + text, 20)
+            if self.grounded and self.state not in ("chat", "drag"):
+                self.start("wave", 6)
+
+    def celebrate(self, secs=10):
+        """Fuegos artificiales en el monitor de la mascota (los clicks pasan a traves)."""
+        if self.grounded and self.state not in ("chat", "drag"):
+            self.start("party", secs)
+        if self.fx:
+            return
+        mon = next((m for m in self.mons if m[0] <= self.x < m[2]), self.mons[0])
+        win = tk.Toplevel(self.root)
+        win.title(FX_TITLE)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-transparentcolor", KEY)
+        w, h = mon[2] - mon[0], mon[3] - mon[1]
+        win.geometry(f"{w}x{h}+{mon[0]}+{mon[1]}")
+        canvas = tk.Canvas(win, width=w, height=h, bg=KEY, highlightthickness=0)
+        canvas.pack()
+        self.fx = {"win": win, "c": canvas, "w": w, "h": h, "n": int(secs * 30), "p": []}
+
+    def animate_fireworks(self):
+        fx = self.fx
+        if not fx:
+            return
+        fx["n"] -= 1
+        if fx["n"] > 45 and fx["n"] % 16 == 0:                   # nueva explosion
+            x = random.uniform(fx["w"] * 0.12, fx["w"] * 0.88)
+            y = random.uniform(fx["h"] * 0.12, fx["h"] * 0.55)
+            color = random.choice(["#ff5d5d", "#ffd93d", "#6bff8f", "#5dc8ff", "#d78bff", "#ff9f45"])
+            for i in range(40):
+                a, v = i / 40 * 2 * math.pi, random.uniform(2.5, 7) * D
+                fx["p"].append([x, y, math.cos(a) * v, math.sin(a) * v, random.randint(25, 45), color])
+        c = fx["c"]
+        c.delete("all")
+        alive = []
+        for p in fx["p"]:
+            p[0] += p[2]
+            p[1] += p[3]
+            p[3] += 0.12
+            p[2] *= 0.97
+            p[4] -= 1
+            if p[4] > 0:
+                r = (1.5 + p[4] / 15) * D
+                c.create_oval(p[0] - r, p[1] - r, p[0] + r, p[1] + r, fill=p[5], outline="")
+                alive.append(p)
+        fx["p"] = alive
+        if fx["n"] <= 0:
+            fx["win"].destroy()
+            self.fx = None
 
     # ----- saludos segun la hora -----
     def greeting(self, boot=False, back=False):
@@ -312,8 +391,10 @@ class Pet:
             return
         _, text, wave = self.greet_q.pop(0)
         self.last_quiet = self.t
-        self.say(text, 4)
-        if wave:
+        self.say(text, 5)
+        if wave == "party":
+            self.celebrate(9)
+        elif wave:
             self.start("wave", 4)
 
     # ----- menu -----
@@ -322,9 +403,12 @@ class Pet:
         m.add_command(label="Charlar conmigo", command=self.open_chat)
         m.add_command(label="Cambiar de monitor", command=self.next_monitor)
         m.add_command(label="Contame un chiste", command=lambda: self.begin("joke", True))
+        m.add_command(label="Contame un dato curioso", command=lambda: self.begin("fact", True))
+        m.add_command(label="Festejar 🎉", command=self.celebrate)
         m.add_separator()
         for label, kind in [("Dormir", "sleep"), ("Programar", "code"), ("Bailar", "dance"),
                             ("Saludar", "wave"), ("Tomar café", "coffee"), ("Seguime", "follow"),
+                            ("Escuchar música", "music"), ("Malabares", "juggle"),
                             ("Ir a otra ventana", "travel"), ("Sentarse en un borde", "sit"),
                             ("Surfear mi ventana", "surf"), ("Llevame el mouse", "grab")]:
             m.add_command(label=label, command=lambda k=kind: self.begin(k, True))
@@ -574,10 +658,19 @@ class Pet:
             self.start("grab", None, phase="approach", t=0)
             say(random.choice(PHRASES["grab"]))
         elif kind == "joke":
-            setup, punch = random.choice(JOKES)
+            before, setup, punch = self.brain.tell_joke(JOKES)
             self.last_joke = self.t
-            self.start("joke", 4.5, stage=0, punch=punch)
-            self.say(setup, 4.5)
+            self.start("joke", 5, stage=-1 if before else 0, setup=setup, punch=punch)
+            self.say(before or setup, 5)
+        elif kind == "fact":
+            self.start("idle", 10)
+            self.say("¿Sabías que...? " + self.brain.pick("facts", FACTS), 9)
+        elif kind == "music":
+            self.start("music", random.uniform(8, 14))
+            say("temazo 🎧")
+        elif kind == "juggle":
+            self.start("juggle", random.uniform(6, 10))
+            say("mirá esto 🤹")
         else:
             secs = {"sleep": random.uniform(10, 20), "code": random.uniform(8, 16),
                     "dance": 5, "wave": 3, "coffee": 7, "follow": 12}[kind]
@@ -587,9 +680,9 @@ class Pet:
     def choose_next(self):
         opts = [("idle", 30), ("walk", 24), ("travel", 12), ("sit", 8), ("surf", 5),
                 ("sleep", 6), ("code", 8), ("dance", 3), ("wave", 3), ("coffee", 5),
-                ("follow", 4), ("climb", 8), ("grab", 2)]
+                ("follow", 4), ("climb", 8), ("grab", 2), ("music", 4), ("juggle", 3)]
         if self.t - self.last_joke > 3600:           # chistes: como mucho 1 cada 2 min
-            opts.append(("joke", 5))
+            opts += [("joke", 5), ("fact", 3)]
         self.begin(random.choices([o[0] for o in opts], [o[1] for o in opts])[0])
 
     def step(self, direction, speed):
@@ -629,7 +722,9 @@ class Pet:
             st = "chat"
         self.timer -= 1
         if st in ("idle", "walk") and random.random() < 0.0004:
-            self.quiet(random.choice(QUIPS), 1.0, 2.5)
+            h = time.localtime().tm_hour
+            mood = "morning" if 5 <= h < 12 else "afternoon" if h < 20 else "night"
+            self.quiet(self.brain.pick("quips-" + mood, QUIPS[mood]), 1.0, 3.5)
         getattr(self, "do_" + st, self.do_idle)()
 
     def do_idle(self):
@@ -717,13 +812,17 @@ class Pet:
         if self.timer <= 0:
             self.choose_next()
 
-    do_dance = do_wave = do_coffee = do_code
+    do_dance = do_wave = do_coffee = do_music = do_juggle = do_party = do_code
 
     def do_joke(self):
         d = self.data
         if self.timer > 0:
             return
-        if d["stage"] == 0:
+        if d["stage"] == -1:                      # primero el "uy, ese ya lo conte"
+            d["stage"] = 0
+            self.timer = int(5 * 30)
+            self.say(d["setup"], 5)
+        elif d["stage"] == 0:
             d["stage"] = 1
             self.timer = int(5 * 30)
             self.say(d["punch"], 5)
@@ -821,6 +920,7 @@ class Pet:
         if not text:
             return
         self.chat_entry.delete(0, "end")
+        self.brain.action = None
         reply = self.brain.respond(text)
         self.say("…", 1.5)
         self.root.after(int(random.uniform(350, 800)), self.chat_reply, reply)
@@ -828,6 +928,15 @@ class Pet:
     def chat_reply(self, reply):
         if self.chat_win is not None:
             self.reply_bubble(reply)
+        action, self.brain.action = self.brain.action, None
+        if action == "party":
+            self.close_chat()
+            self.celebrate()
+            self.say("¡A festejar! 🎉", 4)
+        elif action:
+            self.close_chat()
+            self.state = "idle"
+            self.begin(action, True)
 
     def chat_drag_start(self, e):
         self.chat_grab = (e.x_root, e.y_root)
@@ -908,7 +1017,17 @@ class Pet:
         else:
             bob = round(math.sin(t * 0.1) * 1.5)
 
-        if st == "dance":
+        if st == "party":
+            bob, eyes = abs(math.sin(t * 0.4)) * 12, "happy"
+            armL = (-50, -72 + math.sin(t * 0.7) * 10)
+            armR = (50, -72 - math.sin(t * 0.7) * 10)
+        elif st == "music":
+            bob, eyes, extra = abs(math.sin(t * 0.25)) * 4, "happy", "phones"
+            self.ox = math.sin(t * 0.12) * 4
+        elif st == "juggle":
+            armL = (-48, -40 + math.sin(t * 0.4) * 8)
+            armR, extra = (48, -40 - math.sin(t * 0.4) * 8), "balls"
+        elif st == "dance":
             up = math.sin(t * 0.35) > 0
             bob, self.ox, eyes = abs(math.sin(t * 0.35)) * 9, math.sin(t * 0.17) * 8, "happy"
             armL, armR = (-50, -70 if up else -45), (50, -45 if up else -70)
@@ -972,6 +1091,17 @@ class Pet:
                 for i in range(3):
                     self.rect(24, -43 + i * 6, 24 + 10 + ((t // 10 + i * 3) % 3) * 8, -40 + i * 6,
                               "#a6e3a1" if i % 2 else "#89b4fa")
+            elif extra == "phones":
+                self.rect(-40, -66 - bob, 40, -60 - bob, "#45475a")
+                for side in (-1, 1):
+                    self.rect(side * 33, -64 - bob, side * 44, -32 - bob, "#45475a")
+                c.create_text(self.X(56), self.Y(-78 - (t % 30) * 0.5), text="♪", fill="#89b4fa",
+                              font=("Segoe UI", -int(16 * D), "bold"))
+            elif extra == "balls":
+                for k, color in enumerate(("#f38ba8", "#a6e3a1", "#89b4fa")):
+                    a = t * 0.18 + k * 2 * math.pi / 3
+                    bx, by = math.cos(a) * 42, -72 - abs(math.sin(a)) * 30
+                    self.rect(bx - 6, by - 6, bx + 6, by + 6, color)
             elif extra == "cursor":
                 self.draw_cursor(armR[0], armR[1] - 6)
             elif extra == "note":
@@ -979,6 +1109,13 @@ class Pet:
                               fill="#89b4fa", font=("Segoe UI", -int(18 * D), "bold"))
                 c.create_text(self.X(58), self.Y(-80 + math.sin(t * 0.25) * 6), text="♫",
                               fill="#f9e2af", font=("Segoe UI", -int(16 * D), "bold"))
+        ev = self.event()
+        if ev and ev[1] and st not in ("sleep", "sit", "code", "music"):     # gorrito de fiesta
+            top = -55 - bob
+            c.create_polygon(self.X(-16), self.Y(top), self.X(16), self.Y(top), self.X(0), self.Y(top - 32),
+                             fill="#cba6f7", outline="")
+            self.line(-9, top - 12, 9, top - 12, 5, "#f9e2af")
+            self.rect(-5, top - 38, 5, top - 29, "#f38ba8")
         self.draw_bubble(bob)
         self.root.geometry(f"{self.W}x{self.H}+{int(self.x - self.W / 2)}+{int(self.y - self.FY)}")
 
@@ -1045,6 +1182,9 @@ class Pet:
             self.greeting(back=True)
         self.last_wall = now
         self.run_greeting()
+        if self.t % 10 == 5:
+            self.check_calendar()
+        self.animate_fireworks()
         if self.t % 10 == 0 and self.state != "surf":
             self.refresh_platforms()
         self.behave()

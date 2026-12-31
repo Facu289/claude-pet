@@ -4,13 +4,19 @@ Contesta hora, fecha, chistes y cuentas; hace preguntas ("¿Cómo te llamás?", 
 café?"...) y se acuerda de las respuestas en memoria.json (junto a este archivo).
 """
 import ast
+import datetime as dt
 import json
+import os
 import operator
 import random
 import re
 import time
 import unicodedata
+import urllib.parse
+import webbrowser
 from pathlib import Path
+
+from contenido import FACTS
 
 MEMORY_FILE = Path(__file__).parent / "memoria.json"
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -34,6 +40,14 @@ LANGS = {
     "kotlin": "Kotlin, muy buena elección 👏", "swift": "Swift, elegante y veloz 🍎",
     "ruby": "Ruby, un lenguaje con mucho cariño 💎", "sql": "SQL: ¡el que nunca pasa de moda!",
 }
+APPS = {"calculadora": "calc.exe", "bloc de notas": "notepad.exe", "notepad": "notepad.exe",
+        "explorador": "explorer.exe", "paint": "mspaint.exe", "youtube": "https://youtube.com",
+        "gmail": "https://mail.google.com", "github": "https://github.com", "navegador": "https://google.com"}
+ACTIONS = {"festeja": "party", "festejar": "party", "fiesta": "party", "fuegos": "party",
+           "baila": "dance", "bailar": "dance", "dormi": "sleep", "dormite": "sleep", "saluda": "wave",
+           "musica": "music", "malabares": "juggle", "programa": "code", "seguime": "follow",
+           "toma cafe": "coffee"}
+UNITS = {"s": 1, "m": 60, "h": 3600}
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Div: operator.truediv, ast.Mod: operator.mod, ast.FloorDiv: operator.floordiv,
        ast.Pow: operator.pow}
@@ -92,6 +106,173 @@ class Brain:
         self.pending = None
         self.asked = set()
         self.fallbacks = 0
+        self.action = None      # actividad que pidio el usuario; la ejecuta la mascota
+
+    # ----- memoria -----
+    def pick(self, key, items):
+        """Elige sin repetir: hasta no usar todos, no vuelve a salir ninguno (se recuerda)."""
+        seen = self.mem.setdefault("seen", {}).get(key, [])
+        left = [i for i in range(len(items)) if i not in seen]
+        if not left:
+            seen, left = [], [i for i in range(len(items)) if not seen or i != seen[-1]]
+        i = random.choice(left)
+        self.mem["seen"][key] = seen + [i]
+        self.save()
+        return items[i]
+
+    def tell_joke(self, items):
+        """(comentario o None, planteo, remate). A veces se acuerda de que ya conto uno."""
+        seen = self.mem.get("seen", {}).get("jokes", [])
+        before = None
+        if len(seen) >= len(items):
+            before = "Uy, ya te conté todos los que sabía jaj. Arranco de nuevo 😅"
+        elif seen and random.random() < 0.3:
+            old = items[random.choice([i for i in seen if i < len(items)] or [0])][0]
+            old = old if len(old) <= 45 else old[:45].rsplit(" ", 1)[0] + "..."
+            before = random.choice([f"“{old}” Uy, este ya lo conté jaj. Vamos con otro 😄",
+                                    f"Iba a contar “{old}” pero ya te lo sabés jaj. Va otro 😅"])
+        setup, punch = self.pick("jokes", items)
+        return before, setup, punch
+
+    def visit(self):
+        """Registra el dia de hoy y devuelve cuantos dias pasaron desde la ultima vez."""
+        today, last = dt.date.today(), self.mem.get("last_day")
+        self.mem["last_day"] = today.isoformat()
+        self.save()
+        try:
+            return (today - dt.date.fromisoformat(last)).days
+        except (TypeError, ValueError):
+            return 0
+
+    def due_reminders(self):
+        now, items = time.time(), self.mem.get("reminders", [])
+        due = [r for r in items if r["at"] <= now]
+        if due:
+            self.mem["reminders"] = [r for r in items if r["at"] > now]
+            self.save()
+        return [r["text"] for r in due]
+
+    def remind(self, at, text):
+        self.mem.setdefault("reminders", []).append({"at": at, "text": text})
+        self.save()
+        return f"Listo ⏰ Te aviso a las {time.strftime('%H:%M', time.localtime(at))}: {text}"
+
+    def commands(self, raw, t):
+        """Funciones (recordatorios, notas, fechas, abrir cosas...). None si no es ninguna."""
+        def original(m, g):                      # recorta del texto original (conserva tildes)
+            return raw[m.start(g):m.end(g)].strip(" .,:;!¡¿?")
+
+        dur = r"(\d+)\s*(segundos?|seg|minutos?|min|horas?|hs?)\b"
+        if "pomodoro" in t:
+            return self.remind(time.time() + 25 * 60, "fin del pomodoro, descansá 5 minutos 🍅")
+        m = re.search(r"(?:recordame|avisame|timer|temporizador|alarma)\b", t)
+        if m:
+            d = re.search(r"(?:en\s+|de\s+)?" + dur, t)
+            h = re.search(r"a las (\d{1,2})(?:[:.h](\d{2}))?", t)
+            rest = list(raw)
+            for found in (m, d, h):
+                if found:
+                    rest[found.start():found.end()] = " " * (found.end() - found.start())
+            text = re.sub(r"^(que|de|para)\s+", "", " ".join("".join(rest).split()).strip(" .,:;"), flags=re.I)
+            if d:
+                return self.remind(time.time() + int(d.group(1)) * UNITS[d.group(2)[0]], text or "¡se cumplió el tiempo!")
+            if h and int(h.group(1)) < 24 and int(h.group(2) or 0) < 60:
+                now = dt.datetime.now()
+                at = now.replace(hour=int(h.group(1)), minute=int(h.group(2) or 0), second=0)
+                if at <= now:
+                    at += dt.timedelta(days=1)
+                return self.remind(at.timestamp(), text or "es la hora que me pediste")
+            return "¿Cuándo? Ej: 'recordame en 10 minutos sacar la pava' o 'recordame a las 18 llamar'."
+        if re.search(r"(mis recordatorios|que recordatorios)", t):
+            items = self.mem.get("reminders", [])
+            return "\n".join(f"⏰ {time.strftime('%d/%m %H:%M', time.localtime(r['at']))} {r['text']}"
+                             for r in items[-6:]) or "No tenés recordatorios pendientes."
+        if re.search(r"(borra|borrar) (mis |las |los )?notas", t):
+            self.mem["notes"] = []
+            self.save()
+            return "Notas borradas 🧹"
+        if re.search(r"(mis notas|que anotaste|leeme las notas|ver notas)", t):
+            return "\n".join("📝 " + n for n in self.mem.get("notes", [])[-6:]) or "No tenés notas todavía."
+        m = re.match(r"(?:anota|anotame|nota|apunta)\b[:,]?\s*(?:que )?(.+)", t)
+        if m:
+            self.mem.setdefault("notes", []).append(original(m, 1))
+            self.save()
+            return "Anotado 📝 (decí 'mis notas' para verlas)"
+        m = re.search(r"(?:mi cumple(?:anos)? es (?:el )?|naci el )(\d{1,2})\s*(?:/|de )\s*(\d{1,2}|[a-z]+)", t)
+        if m:
+            names = [norm(x) for x in MESES]
+            mon = int(m.group(2)) if m.group(2).isdigit() else (names.index(m.group(2)) + 1 if m.group(2) in names else 0)
+            try:
+                dt.date(2028, mon, int(m.group(1)))
+            except ValueError:
+                return "Esa fecha no me cierra 🤔 Probá 'mi cumple es el 12 de marzo'."
+            self.mem["birthday"] = [mon, int(m.group(1))]
+            self.save()
+            return f"¡Anotado! El {m.group(1)} de {MESES[mon - 1]} te festejo 🎂"
+        m = re.match(r"(?:me gusta|me encanta|amo)\s+(.+)", t)
+        if m and "?" not in raw:
+            likes = self.mem.setdefault("likes", [])
+            thing = original(m, 1)
+            if thing not in likes:
+                likes.append(thing)
+            self.save()
+            return f"¡Me lo guardo! Te gusta {thing} 🧡"
+        if re.search(r"(que sabes de mi|que recordas|que te acordas|que me gusta)", t):
+            mm = self.mem
+            bits = [f"Te llamás {mm['name']}" if "name" in mm else "",
+                    "Tu cumple es el %d de %s" % (mm["birthday"][1], MESES[mm["birthday"][0] - 1]) if "birthday" in mm else "",
+                    "Te gusta: " + ", ".join(mm["likes"][-5:]) if mm.get("likes") else "",
+                    f"Lenguaje favorito: {mm['lang']}" if "lang" in mm else "",
+                    f"Preferís {mm['food']}" if "food" in mm else ""]
+            return "\n".join(b for b in bits if b) or "Todavía no sé nada de vos. ¡Contame!"
+        m = re.search(r"cuanto falta (?:para )?(.+)", t)
+        if m:
+            what, today = m.group(1), dt.date.today()
+            table = {"navidad": (12, 25), "ano nuevo": (1, 1), "fin de ano": (12, 31),
+                     "primavera": (9, 21), "cumple": tuple(self.mem.get("birthday", ()))}
+            for key, md in table.items():
+                if key in what:
+                    if not md:
+                        return "Decime tu cumple primero: 'mi cumple es el 12 de marzo'."
+                    target = dt.date(today.year, *md)
+                    if target < today:
+                        target = dt.date(today.year + 1, *md)
+                    n = (target - today).days
+                    if key == "ano nuevo" and n == 1:
+                        left = dt.datetime.combine(target, dt.time()) - dt.datetime.now()
+                        h, mi = divmod(int(left.total_seconds()) // 60, 60)
+                        return f"¡Faltan {h} h {mi} min para el año nuevo! 🎆"
+                    return "¡Es hoy! 🎉" if n == 0 else f"Faltan {n} día{'s' if n > 1 else ''} 📅"
+        if "moneda" in t or "cara o cruz" in t:
+            return random.choice(["¡Cara! 🪙", "¡Cruz! 🪙"])
+        if has(t, "dado", "dados"):
+            return f"🎲 Salió un {random.randint(1, 6)}"
+        m = re.search(r"numero (?:del|entre) (\d+) (?:al|y) (\d+)", t)
+        if m:
+            a, b = sorted((int(m.group(1)), int(m.group(2))))
+            return f"🔢 {random.randint(a, b)}"
+        if has(t, "dato", "curiosidad", "sabias que", "algo nuevo"):
+            return "¿Sabías que...? " + self.pick("facts", FACTS)
+        m = re.match(r"(?:busca|buscame|googlea)\s+(.+)", t)
+        if m:
+            q = original(m, 1)
+            webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote(q))
+            return f"Buscando '{q}' 🔎"
+        m = re.match(r"(?:abri|abrir|abrime)\s+(?:el |la )?(.+)", t)
+        if m:
+            for key, target in APPS.items():
+                if key in m.group(1):
+                    try:
+                        os.startfile(target)
+                    except OSError:
+                        return "No pude abrirlo 😕"
+                    return f"Abriendo {key} 🚀"
+            return "Puedo abrir: " + ", ".join(APPS)
+        for word, action in ACTIONS.items():
+            if re.match(re.escape(word) + r"(?!\w)", t):
+                self.action = action
+                return "¡Dale! 🎉" if action == "party" else "¡Voy! 😄"
+        return None
 
     def save(self):
         try:
@@ -198,6 +379,11 @@ class Brain:
         t = norm(raw)
         if not t:
             return "¿Me dijiste algo? 👀"
+        raw = raw.strip()
+        result = self.commands(raw, t)
+        if result:
+            self.pending = None
+            return result
         if self.pending and has(t, "hora", "fecha", "chiste", "gracias", "chau", "adios", "calcula",
                                 "cuanto es", "quien sos", "que podes hacer", "ayuda", "hola"):
             self.pending = None
@@ -222,16 +408,18 @@ class Brain:
             return f"Hoy es {DIAS[n.tm_wday]} {n.tm_mday} de {MESES[n.tm_mon - 1]} de {n.tm_year} 📅"
         if has(t, "chiste", "chistes", "hace reir", "haceme reir", "algo gracioso"):
             if self.jokes:
-                a, b = random.choice(self.jokes)
-                return f"{a}\n…{b} 😄"
+                before, a, b = self.tell_joke(self.jokes)
+                return (before + "\n" if before else "") + f"{a}\n…{b} 😄"
             return "No me acuerdo de ninguno 🙈"
         if has(t, "como te llamas", "tu nombre", "quien sos", "quien eres", "que sos", "como te dicen"):
             return "Soy Claude Pet, un mini Claude de escritorio 🧡"
         if has(t, "como me llamo", "mi nombre") and "?" in raw or has(t, "sabes mi nombre", "sabes como me llamo"):
             return f"Te llamás {name} 😉" if name else "Todavía no me dijiste tu nombre. ¿Cómo te llamás?"
         if has(t, "que podes hacer", "que sabes hacer", "ayuda", "help", "que haces", "que sabes"):
-            return ("Puedo: decirte la hora y la fecha ⏰, contar chistes 😄, resolver cuentas (ej: 12*7), "
-                    "charlar y hacerte preguntas. Y caminar sobre tus ventanas 🐾")
+            return ("Puedo: hora, fecha, chistes, datos curiosos y cuentas\n"
+                    "⏰ 'recordame en 10 min ...' · 📝 'anota ...' · 🎂 'mi cumple es el ...'\n"
+                    "📅 'cuanto falta para navidad' · 🚀 'abri calculadora' · 🔎 'busca ...'\n"
+                    "🎲 moneda o dado · 🎉 'festeja', 'baila', 'musica'")
         if has(t, "como estas", "como andas", "como va", "que tal", "todo bien"):
             return self.with_question("¡Muy bien! Paseando por tus ventanas 😎", 0.6)
         if has(t, "gracias", "gracias!", "grax", "thanks"):
